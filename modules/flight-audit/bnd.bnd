@@ -1,0 +1,3 @@
+Bundle-Name: Flight Status Audit Log
+Bundle-SymbolicName: com.flight.audit
+Bundle-Version: 1.0.0

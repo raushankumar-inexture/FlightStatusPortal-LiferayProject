@@ -737,3 +737,84 @@ flight-status-app .fa-vbtn { position: absolute; z-index: 6; top: 5.75rem; right
 flight-status-app .fa-vbtn:hover { background: rgba(6, 14, 40, .8); transform: scale(1.06); }
 flight-status-app .fa-vbtn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media print { flight-status-app .fa-vbtn { display: none; } }
+/* Audit log table: clear headers, action badges, old to new tags, status marks. */
+flight-status-app .fa-audittools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; margin: 0 0 1rem; }
+flight-status-app .fa-auditright { display: flex; align-items: center; gap: .6rem; }
+flight-status-app .fa-auditrange { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--fa-border); border-radius: 12px; background: var(--fa-surface); color: var(--fa-text); font-size: .9rem; }
+flight-status-app .fa-auditwrap { max-height: calc(100vh - 17rem); overflow: auto; }
+flight-status-app .fa-audit { table-layout: fixed; }
+flight-status-app .fa-audit thead th { position: sticky; top: 0; z-index: 2; padding: .85rem 1rem; background: var(--fa-surface-2); color: var(--fa-text-soft); font-size: .88rem; font-weight: 600; letter-spacing: 0; text-transform: none; border-bottom: 1px solid var(--fa-border); }
+flight-status-app .fa-audit td { padding: .85rem 1rem; vertical-align: top; overflow-wrap: anywhere; }
+flight-status-app .fa-audit td small { color: var(--fa-text-secondary); }
+flight-status-app .fa-audit td b { font-weight: 600; }
+flight-status-app .fa-audit tbody tr:hover { background: var(--fa-surface-3); }
+flight-status-app .fa-act { display: inline-flex; align-items: center; gap: .4rem; padding: .28rem .7rem; border-radius: 999px; font-size: .84rem; font-weight: 600; white-space: nowrap; }
+flight-status-app .fa-act--created { background: rgba(22, 163, 74, .14); color: #15803d; }
+flight-status-app .fa-act--edited { background: rgba(37, 99, 235, .14); color: #1d4ed8; }
+flight-status-app .fa-act--deleted, flight-status-app .fa-act--failed { background: rgba(220, 38, 38, .14); color: #b91c1c; }
+flight-status-app .fa-act--login, flight-status-app .fa-act--other { background: rgba(100, 116, 139, .16); color: var(--fa-text-soft); }
+:root[data-theme="dark"] flight-status-app .fa-act--created { color: #5dd68a; }
+:root[data-theme="dark"] flight-status-app .fa-act--edited { color: #8fb4ff; }
+:root[data-theme="dark"] flight-status-app .fa-act--deleted, :root[data-theme="dark"] flight-status-app .fa-act--failed { color: #ff8a80; }
+flight-status-app .fa-changes { display: flex; flex-wrap: wrap; gap: .4rem; }
+flight-status-app .fa-chg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .25rem .6rem; border: 1px solid var(--fa-border); border-radius: 10px; background: var(--fa-surface-2); font-size: .86rem; }
+flight-status-app .fa-chg b { color: var(--fa-text-soft); font-weight: 600; }
+flight-status-app .fa-chg del { color: var(--fa-text-muted); text-decoration: line-through; }
+flight-status-app .fa-chg ins { color: var(--fa-text); font-weight: 700; text-decoration: none; }
+flight-status-app .fa-chg i { color: var(--fa-text-muted); font-style: normal; }
+flight-status-app .fa-muted { color: var(--fa-text-muted); }
+flight-status-app .fa-st { font-weight: 600; white-space: nowrap; }
+flight-status-app .fa-st.ok { color: #15803d; }
+flight-status-app .fa-st.bad { color: #b91c1c; }
+:root[data-theme="dark"] flight-status-app .fa-st.ok { color: #5dd68a; }
+:root[data-theme="dark"] flight-status-app .fa-st.bad { color: #ff8a80; }
+
+/* ===== Admin redesign: grouped menu, top bar tools, KPI cards ===== */
+/* Top bar: search and "+ New" menu */
+flight-status-app .fa-admintools { display: flex; align-items: center; gap: .75rem; margin: 0 auto 0 1.5rem; }
+flight-status-app .fa-adminsearch { display: flex; align-items: center; gap: .6rem; width: min(26rem, 34vw); min-height: 42px; padding: 0 .9rem; border: 1px solid rgba(255, 255, 255, .22); border-radius: 12px; background: rgba(255, 255, 255, .1); color: #d3dcf0; transition: background .2s, border-color .2s; }
+flight-status-app .fa-adminsearch:focus-within { border-color: rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .16); }
+flight-status-app .fa-adminsearch input { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: #fff; font-size: .92rem; outline: none; box-shadow: none; }
+flight-status-app .fa-adminsearch input::placeholder { color: #aebbdc; }
+flight-status-app .fa-adminsearch kbd { padding: .1rem .45rem; border: 1px solid rgba(255, 255, 255, .3); border-radius: 6px; color: #cfdcff; font: 600 .75rem/1.4 inherit; }
+flight-status-app .fa-newmenu { position: relative; }
+flight-status-app .fa-newbtn { display: inline-flex; align-items: center; gap: .45rem; min-height: 42px; padding: 0 1.1rem; border: 0; border-radius: 12px; background: #fff; color: #0f1e50; font-weight: 700; cursor: pointer; transition: transform .15s, box-shadow .15s; }
+flight-status-app .fa-newbtn:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, .25); }
+flight-status-app .fa-newlist { position: absolute; z-index: 1500; top: calc(100% + .5rem); left: 0; min-width: 13rem; padding: .4rem; border: 1px solid var(--fa-border); border-radius: 14px; background: var(--fa-surface); box-shadow: 0 18px 48px rgba(8, 18, 50, .3); }
+flight-status-app .fa-newlist[hidden] { display: none; }
+flight-status-app .fa-newlist a { display: block; padding: .6rem .8rem; border-radius: 9px; color: var(--fa-text); font-weight: 600; text-decoration: none; }
+flight-status-app .fa-newlist a:hover { background: var(--fa-surface-2); }
+@media (max-width: 1100px) { flight-status-app .fa-adminsearch kbd { display: none; } flight-status-app .fa-adminsearch { width: min(18rem, 30vw); } }
+@media (max-width: 860px) { flight-status-app .fa-admintools { display: none; } }
+
+/* Menu: groups with small headings, a soft active marker, shrink to icons */
+flight-status-app .fa-sidebar { padding: .6rem; }
+flight-status-app .fa-sidebar nav { display: block; }
+flight-status-app .fa-sidegroup { display: grid; gap: .15rem; padding: .35rem 0 .55rem; }
+flight-status-app .fa-sidegroup + .fa-sidegroup { border-top: 1px solid var(--fa-border); }
+flight-status-app .fa-sidegroup > small { padding: .35rem .85rem .25rem; color: var(--fa-text-muted); font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+flight-status-app .fa-sidebar a { position: relative; transition: background .15s, color .15s; }
+flight-status-app .fa-sidebar a.active { background: rgba(37, 99, 235, .14); color: var(--fa-link); }
+flight-status-app .fa-sidebar a.active::before { content: ""; position: absolute; left: -.6rem; top: 22%; bottom: 22%; width: 4px; border-radius: 0 4px 4px 0; background: var(--fa-link); }
+flight-status-app .fa-sidefoot .fa-sideout { margin-top: 0; border-top: 0; padding-top: .7rem; border-radius: 10px; }
+flight-status-app .fa-sidetoggle { display: flex; align-items: center; gap: .7rem; width: 100%; margin: 0 0 .25rem; padding: .6rem .85rem; border: 0; border-radius: 10px; background: transparent; color: var(--fa-text-secondary); font: 600 .92rem/1 inherit; cursor: pointer; }
+flight-status-app .fa-sidetoggle:hover { background: var(--fa-surface-2); color: var(--fa-text); }
+flight-status-app.fa-sidemin .fa-adminshell { grid-template-columns: 76px minmax(0, 1fr); }
+flight-status-app.fa-sidemin .fa-sidebar a span, flight-status-app.fa-sidemin .fa-sidetoggle span, flight-status-app.fa-sidemin .fa-sidegroup > small { display: none; }
+flight-status-app.fa-sidemin .fa-sidebar a, flight-status-app.fa-sidemin .fa-sidetoggle { justify-content: center; padding-left: 0; padding-right: 0; }
+flight-status-app.fa-sidemin .fa-sidebar a.active::before { left: -.55rem; }
+@media (max-width: 860px) { flight-status-app .fa-sidebar nav { display: flex; overflow-x: auto; gap: .3rem; } flight-status-app .fa-sidegroup { display: flex; padding: 0; border: 0 !important; } flight-status-app .fa-sidegroup > small, flight-status-app .fa-sidetoggle { display: none; } }
+
+/* Dashboard KPI cards */
+flight-status-app .fa-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(188px, 1fr)); gap: 1rem; margin: 0 0 1.5rem; }
+flight-status-app .fa-kpi { position: relative; display: flex; align-items: flex-start; gap: .9rem; padding: 1.1rem 1.2rem; border: 1px solid var(--fa-border); border-radius: 18px; background: var(--fa-surface); color: var(--fa-text); text-decoration: none; transition: transform .2s, box-shadow .2s, border-color .2s; }
+flight-status-app a.fa-kpi:hover, flight-status-app .fa-kpi:hover { transform: translateY(-3px); box-shadow: 0 16px 36px rgba(8, 18, 50, .12); border-color: var(--fa-border-strong); }
+flight-status-app .fa-kpi-ico { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: rgba(37, 99, 235, .12); color: var(--fa-link); }
+flight-status-app .fa-kpi-ico svg { width: 22px; height: 22px; }
+flight-status-app .fa-kpi--warn .fa-kpi-ico { background: rgba(217, 119, 6, .14); color: #b45309; }
+:root[data-theme="dark"] flight-status-app .fa-kpi--warn .fa-kpi-ico { color: #ffc266; }
+flight-status-app .fa-kpi-main { display: grid; gap: .1rem; min-width: 0; }
+flight-status-app .fa-kpi-main > span { color: var(--fa-text-secondary); font-size: .86rem; font-weight: 600; }
+flight-status-app .fa-kpi-main b { color: var(--fa-heading); font-size: 1.9rem; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+flight-status-app .fa-kpi-main small { color: var(--fa-text-muted); font-size: .8rem; }
+flight-status-app .fa-kpi .fa-spark { position: absolute; right: 1rem; bottom: 1rem; color: var(--fa-link); opacity: .75; }

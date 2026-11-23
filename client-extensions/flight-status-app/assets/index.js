@@ -495,24 +495,22 @@ class FlightStatusApp extends HTMLElement {
 		const crumbs = (!adminMode && crumbLabel && !['home', 'login', 'register'].includes(current))
 			? '<nav class="fa-crumbs" aria-label="Breadcrumb"><a href="' + root + '/home">Home</a><span>&rsaquo;</span><b>' + esc(crumbLabel) + '</b></nav>' : '';
 
-		const sideItems = [['dashboard', 'Dashboard', 'grid'], ['flights', 'Flights', 'plane'], ['airports', 'Airports', 'building'], ['gates', 'Gates', 'gate'], ['bookings', 'Bookings', 'ticket'], ['reservations', 'Reservations', 'users'], ['gate', 'Gate scan', 'scan'], ['track', 'Track flight', 'search'], ['assistance', 'Assistance', 'users'], ['notices', 'Notices', 'bell'], ['guides', 'Airport guide', 'map'], ['terminals', 'Terminals', 'building'], ['pickups', 'Pick-up points', 'gate'], ['helpoptions', 'Help options', 'shield']];
-		const sidebar = sidebarMode ? '<aside class="fa-sidebar"><nav>' + sideItems.map((t) => `<a href="${root}/admin?tab=${t[0]}" class="${tab === t[0] ? 'active' : ''}">${ICONS[t[2]]}<span>${t[1]}</span></a>`).join('') +
-			`<a href="${root}/live-map">${ICONS.map}<span>Live Map</span></a><a class="fa-sideout" href="${root}/home?viewsite=1">${ICONS.out}<span>View site</span></a></nav></aside>` : '';
 		this.classList.toggle('has-sidebar', sidebarMode);
 		this.classList.toggle('fa-home', current === 'home');
 		this._glass = ['home', 'flights', 'search', 'airports', 'login', 'register', 'live', 'board', 'gates', 'ontime', 'boarding', 'alerts', 'admin'].includes(current);
 		this.classList.toggle('fa-dkpage', this._glass && current !== 'home');
 		this.syncGlass();
 		this.dataset.route = current;
+		try { this.classList.toggle('fa-sidemin', sidebarMode && localStorage.getItem('faSide') === 'min'); } catch (e) {}
 		applyTheme(getTheme());
 		this.innerHTML =
 			'<header class="fa-header"><div class="fa-header__inner"><a class="fa-brand" href="' + root + (adminMode ? '/admin' : '/home') + '"><span class="fa-brand__logo">' + ICONS.plane + '</span>Flight Status <b>' + (adminMode ? 'Admin' : 'Portal') + '</b></a>' +
+			(sidebarMode ? this.adminTools(root) : '') +
 			'<button class="fa-burger" type="button" aria-label="Menu">&#9776;</button>' +
 			'<nav class="fa-nav-links">' + links + this.themeButton() + this.authLinks(root, current) + '</nav></div></header>' +
 			crumbs + '<div class="fa-container">' +
 			(sidebarMode ? '' : '<div class="fa-alerts' + (crumbs ? '' : ' first') + '" hidden></div>') +
-			(sidebarMode ? '<div class="fa-adminshell"><aside class="fa-sidebar"><nav>' + sideItems.map((t) => `<a href="${root}/admin?tab=${t[0]}" class="${tab === t[0] ? 'active' : ''}">${ICONS[t[2]]}<span>${t[1]}</span></a>`).join('') +
-			`<a href="${root}/live-map">${ICONS.map}<span>Live Map</span></a><a class="fa-sideout" href="${root}/home?viewsite=1">${ICONS.out}<span>View site</span></a></nav></aside>` : '') +
+			(sidebarMode ? '<div class="fa-adminshell">' + this.adminSidebar(root, tab) : '') +
 			'<main class="fa-view"><div class="fa-skel"><i></i><i></i><i></i></div></main>' +
 			(sidebarMode ? '</div>' : '') +
 			'</div>' +
@@ -720,6 +718,7 @@ class FlightStatusApp extends HTMLElement {
 			fresh.focus();
 		});
 		bindTheme(this.querySelector('.fa-themebtn'));
+		if (this.querySelector('.fa-adminshell')) this.bindAdminTools(this._root);
 		const btn = this.querySelector('.fa-userbtn'), list = this.querySelector('.fa-usermenu-list');
 		if (btn && list) {
 			const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
@@ -1092,6 +1091,8 @@ class FlightStatusApp extends HTMLElement {
 		if (tab === 'reservations' || tab === 'dashboard') { try { passes = (await this.jsonAll('/o/c/boardingpasses/scopes/' + SITE_ID() + '?pageSize=200')).items || []; } catch (e) {} }
 		let boardIssues = [];
 		if (tab === 'dashboard') { try { boardIssues = (await this.json('/o/flight-feed/boards')).filter((b) => b.problem); } catch (e) {} }
+		let audit = [];
+		if (tab === 'dashboard') { try { audit = await this.json('/o/flight-audit/events?limit=6'); } catch (e) {} }
 		let openHelp = 0;
 		try { openHelp = ((await this.json(ENT.assistance.list)).items || []).filter((x) => x.requestStatus === 'Open').length; } catch (e) {}
 		const apById = Object.fromEntries(airports.map((a) => [a.id, a]));
@@ -1114,10 +1115,19 @@ class FlightStatusApp extends HTMLElement {
 			bookings.forEach((x) => events.push({t: Date.parse(x.dateCreated) || 0, icon: 'ticket', text: 'Booking <b>' + esc(x.pnr) + '</b> for ' + esc(x.firstName + ' ' + x.lastName) + ' on ' + esc(x.flightNumber)}));
 			passes.forEach((p) => events.push({t: Date.parse(p.dateCreated) || 0, icon: 'users', text: esc(p.creator ? p.creator.name : 'A passenger') + ' checked in <b>' + esc(p.pnr) + '</b>, seat ' + esc(p.seat)}));
 			events.sort((x, y) => y.t - x.t);
-			const tiles = [['plane', flights.length, 'Flights'], ['clock', flights.filter(isDelayed).length, 'Delayed flights'], ['ticket', bookings.length, 'Bookings'], ['users', passes.length, 'Checked in'], ['building', airports.length, 'Airports'], ['gate', gates.length, 'Gates'], ['bell', openHelp, 'Open help requests', 'assistance']];
+			const todayStr = new Date().toDateString(), delayedN = flights.filter(isDelayed).length;
+			const spark = (vals) => { const w = 84, h = 26, mx = Math.max(...vals, 1); const pts = vals.map((v, i) => (vals.length > 1 ? i * w / (vals.length - 1) : w / 2).toFixed(1) + ',' + (h - 2 - (v / mx) * (h - 6)).toFixed(1)).join(' '); return '<svg class="fa-spark" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" aria-hidden="true"><polyline points="' + pts + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'; };
+			const tiles = [
+				{icon: 'plane', n: flights.length, label: 'Flights', note: flights.filter((f) => new Date(f.departureTime).toDateString() === todayStr).length + ' today', extra: spark(dayList.map((d) => d[1]))},
+				{icon: 'clock', n: delayedN, label: 'Delayed flights', note: Math.round(delayedN * 100 / (flights.length || 1)) + '% of all flights', tone: 'warn'},
+				{icon: 'ticket', n: bookings.length, label: 'Bookings', note: waiting.length + ' not checked in'},
+				{icon: 'users', n: passes.length, label: 'Checked in', note: bookings.length ? Math.round(passes.length * 100 / bookings.length) + '% of bookings' : ''},
+				{icon: 'building', n: airports.length, label: 'Airports', note: ''},
+				{icon: 'gate', n: gates.length, label: 'Gates', note: ''},
+				{icon: 'bell', n: openHelp, label: 'Open help requests', note: openHelp ? 'Waiting for a reply' : 'All answered', link: 'assistance', tone: openHelp ? 'warn' : ''},
+			];
 			body = (boardIssues.length ? '<div class="fa-notice error"><b>Airport boards need attention.</b> ' + boardIssues.map((b) => esc(b.airport) + ': ' + (b.stale ? 'not updated since ' + (Number(b.lastOk) ? new Date(Number(b.lastOk)).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : 'it was added') : '') + (Number(b.failures) ? ' (' + Number(b.failures) + ' failed round' + (Number(b.failures) > 1 ? 's' : '') + ' in a row' + (b.error ? ', ' + esc(b.error) : '') + ')' : '')).join('; ') + '. The pages show our backup flight data for these airports.</div>' : '') +
-				'<div class="fa-adminbtns"><button class="fa-btn block-auto" data-add="flights">+ Add Flight</button><button class="fa-btn block-auto" data-add="bookings">+ Add Booking</button><button class="fa-btn block-auto" data-add="airports">+ Add Airport</button><button class="fa-btn block-auto" data-add="gates">+ Add Gate</button><button class="fa-btn block-auto" data-add="notices">+ Add Notice</button><button class="fa-btn block-auto" data-add="guides">+ Add Guide entry</button></div>' +
-				'<div class="fa-dashtiles">' + tiles.map((t) => `<${t[3] ? 'a href="' + this._root + '/admin?tab=' + t[3] + '"' : 'div'} class="fa-stat"><span class="fa-ico">${ICONS[t[0]]}</span><div><b>${t[1]}</b><span>${t[2]}</span></div></${t[3] ? 'a' : 'div'}>`).join('') + '</div>' +
+				'<div class="fa-dashtiles fa-kpis">' + tiles.map((t) => `<${t.link ? 'a href="' + this._root + '/admin?tab=' + t.link + '"' : 'div'} class="fa-kpi${t.tone ? ' fa-kpi--' + t.tone : ''}"><span class="fa-kpi-ico">${ICONS[t.icon]}</span><div class="fa-kpi-main"><span>${t.label}</span><b>${t.n}</b><small>${esc(t.note)}</small></div>${t.extra || ''}</${t.link ? 'a' : 'div'}>`).join('') + '</div>' +
 				'<div class="fa-dashgrid">' +
 				'<section class="fa-dashcard"><h3>Flights by status</h3><div class="fa-donutwrap"><div class="fa-donut" style="background:conic-gradient(' + (stops || '#e3e9f6 0% 100%') + ')"><span>' + flights.length + '<small>flights</small></span></div><ul class="fa-legend">' +
 					Object.entries(byStatus).map(([n, c]) => `<li><i style="background:${colors[statusClass(n)] || '#9aa6c0'}"></i>${esc(n)} <b>${c}</b></li>`).join('') + '</ul></div></section>' +
@@ -1125,6 +1135,7 @@ class FlightStatusApp extends HTMLElement {
 				'<section class="fa-dashcard"><h3>Needs attention</h3><h4>Delayed flights (' + flights.filter(isDelayed).length + ')</h4>' + (late.length ? late.map((f) => `<div class="fa-late"><div><b>${esc(f.flightNumber)}</b><span>${esc(fmtDate(f.departureTime))}</span></div><em>${Number(f.delayMinutes) > 0 ? '+' + esc(f.delayMinutes) + ' min' : esc(f.showstatus ? f.showstatus.name : '')}</em></div>`).join('') : '<p class="fa-panelnote">No delays right now.</p>') +
 					'<h4>Not checked in (' + waiting.length + ')</h4>' + (waiting.slice(0, 5).map((x) => `<div class="fa-late"><div><b>${esc(x.pnr)}</b><span>${esc(x.firstName + ' ' + x.lastName)}</span></div><em class="muted">${esc(x.flightNumber)}</em></div>`).join('') || '<p class="fa-panelnote">Everyone has checked in.</p>') + '</section>' +
 				'<section class="fa-dashcard fa-feedcard"><h3>Live flight data</h3><p class="fa-panelnote">Checking...</p></section>' +
+				'<section class="fa-dashcard"><h3>Latest admin activity</h3>' + (audit.length ? audit.map((e) => `<div class="fa-event"><span class="fa-ico sm">${ICONS.shield}</span><div><b>${esc(e.action)}</b> ${esc(e.recordLabel && !/^(Login|Account)$/.test(e.recordType) ? e.recordLabel : '')}<small>${esc(e.actorName)} &middot; ${esc(new Date(e.time).toLocaleString([], {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}))}</small></div></div>`).join('') + '<a class="fa-headlink" href="' + this._root + '/admin?tab=audit">Open the audit log &rarr;</a>' : '<p class="fa-panelnote">Nothing recorded yet.</p>') + '</section>' +
 				'<section class="fa-dashcard"><h3>Recent activity</h3>' + (events.slice(0, 8).map((e) => `<div class="fa-event"><span class="fa-ico sm">${ICONS[e.icon]}</span><div>${e.text}<small>${e.t ? esc(new Date(e.t).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})) : ''}</small></div></div>`).join('') || '<p class="fa-panelnote">Nothing yet.</p>') + '</section>' +
 				'</div>';
 		} else if (tab === 'flights') {
@@ -1143,6 +1154,18 @@ class FlightStatusApp extends HTMLElement {
 						esc(o && d ? o.code + ' → ' + d.code : '?'), esc(CLASS_LABEL[classOf(b.travelClass)]),
 						'<span class="fa-badge ' + (b.bookingStatus === 'CheckedIn' ? 'landed' : b.bookingStatus === 'Cancelled' ? 'delayed' : 'ontime') + '">' + esc(b.bookingStatus === 'CheckedIn' ? 'Checked in' : b.bookingStatus) + '</span> <button class="fa-chip" type="button" data-party="' + esc(b.id) + '">+ Passenger</button>']];
 				}));
+		} else if (tab === 'audit') {
+			// Who did what and when (recorded on the server; read-only here).
+			let events = [], failed = false;
+			try { events = await this.json('/o/flight-audit/events?limit=1000'); } catch (e) { failed = true; }
+			this._auditEvents = events;
+			const kinds = [['', 'All'], ['Created', 'Created'], ['Edited', 'Edited'], ['Deleted', 'Deleted'], ['login', 'Logins'], ['Failed', 'Failed']];
+			body = '<div class="fa-head"><h2>Audit log</h2></div><p class="fa-panelnote">Who did what and when, newest first. It is recorded on the server, kept for 90 days, and never holds passwords or login codes. Nobody can change it from here.</p>' +
+				'<div class="fa-audittools"><div class="fa-chipstrip">' + kinds.map((k) => '<button type="button" class="fa-chip' + (k[0] ? '' : ' active') + '" data-q="' + esc(k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div>' +
+				'<div class="fa-auditright"><select class="fa-auditrange" aria-label="Time range"><option value="0">All time</option><option value="1">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>' +
+				'<button type="button" class="fa-chip fa-auditcsv">Download CSV</button></div></div>' +
+				(failed ? '<div class="fa-msg">The audit log could not be loaded.</div>'
+					: '<div class="fa-tablewrap fa-auditwrap"><table class="fa-table fa-audit"><colgroup><col style="width:11rem"><col style="width:14rem"><col style="width:11rem"><col style="width:13rem"><col><col style="width:7.5rem"></colgroup><thead><tr><th>Date &amp; time</th><th>Person</th><th>Action</th><th>Item</th><th>What changed</th><th>Status</th></tr></thead><tbody>' + this.auditRows(events) + '</tbody></table></div>');
 		} else if (tab === 'track') {
 			body = '<div class="fa-trackslot"></div><p class="fa-panelnote fa-trackquota"></p>';
 		} else if (tab === 'gate') {
@@ -1184,14 +1207,19 @@ class FlightStatusApp extends HTMLElement {
 		else if (tab === 'airports') body = chips(count(airports, (a) => a.country)) + body;
 		else if (tab === 'gates') body = chips(count(gates, (g) => g.terminal).map((p) => [p[0], p[1], 'Terminal ' + p[0]])) + body;
 		else if (tab === 'bookings') body = chips(count(bookings, (b) => b.bookingStatus).map((p) => [p[0] === 'CheckedIn' ? 'Checked in' : p[0], p[1]])) + body;
-		view.innerHTML = '<div class="fa-title"><h1>Admin Portal</h1><p>Manage flights, airports, gates and bookings. Changes appear on the public pages straight away.</p></div>' +
+		view.innerHTML = '<div class="fa-title"><h1>' + esc(({dashboard: 'Dashboard', flights: 'Flights', airports: 'Airports', gates: 'Gates', bookings: 'Bookings', reservations: 'Reservations', gate: 'Gate scan', track: 'Track flight', assistance: 'Assistance', notices: 'Notices', guides: 'Airport guide', terminals: 'Terminals', pickups: 'Pick-up points', helpoptions: 'Help options', audit: 'Audit log'})[tab] || 'Admin') + '</h1><p>Changes appear on the public pages straight away.</p></div>' +
 			(notice ? `<div class="fa-notice ${notice.error ? 'error' : ''}">${esc(notice.text)}</div>` : '') + body;
 
 		this.querySelectorAll('.fa-sidebar a[href*="tab=assistance"]').forEach((a) => { a.querySelector('.fa-count')?.remove(); if (openHelp) a.insertAdjacentHTML('beforeend', '<em class="fa-count">' + openHelp + '</em>'); });
-		const adminSearch = {flights: 'Search flight, airline, route or status', airports: 'Search airport code, name, city or country', gates: 'Search gate or terminal', bookings: 'Search PNR, passenger, flight or status'};
+		const adminSearch = {flights: 'Search flight, airline, route or status', airports: 'Search airport code, name, city or country', gates: 'Search gate or terminal', bookings: 'Search PNR, passenger, flight or status', audit: 'Search person, event, record or details'};
 		if (adminSearch[tab]) this.setupFilter(view, {key: 'admin-' + tab, items: '.fa-table tbody tr', placeholder: adminSearch[tab], table: true});
+		const qParam = new URLSearchParams(location.search).get('q');
+		if (qParam && adminSearch[tab]) { this._filterText = qParam; this._filterFocus = false; if (view._filterApply) view._filterApply(); }
+		const newKind = new URLSearchParams(location.search).get('new');
+		if (newKind) { const addBtn = view.querySelector('[data-add="' + newKind + '"]'); if (addBtn) setTimeout(() => addBtn.click(), 50); }
 		if (tab === 'reservations') this.bindReservations(view, reservations);
 		if (tab === 'gate') this.bindGate(view);
+		if (tab === 'audit') this.bindAudit(view);
 		if (tab === 'track') {
 			this.bindTrack(view.querySelector('.fa-trackslot'));
 			fetch('/o/flight-feed/status', {credentials: 'include'}).then((r) => r.json()).then((st) => { view.querySelector('.fa-trackquota').textContent = st.enabled ? 'Flight data lookups used this month: ' + st.callsThisMonth + ' of ' + st.monthlyLimit + ' (shared with the daily sync). Live aircraft tracking has no limit.' : 'The flight data service is not connected. Live aircraft tracking still works.'; }).catch(() => {});
@@ -1413,6 +1441,118 @@ class FlightStatusApp extends HTMLElement {
 		view.querySelector('.fa-resclear').addEventListener('click', () => { q.value = fl.value = st.value = dt.value = ''; draw(); });
 		view.querySelectorAll('th[data-s]').forEach((th) => th.addEventListener('click', () => { dir = sort === th.dataset.s ? -dir : 1; sort = th.dataset.s; draw(); }));
 		draw();
+	}
+
+	/** The Admin menu: grouped sections, with a button that shrinks it to icons. */
+	adminSidebar(root, tab) {
+		const NAV = [
+			['Overview', [['dashboard', 'Dashboard', 'grid']]],
+			['Operations', [['flights', 'Flights', 'plane'], ['bookings', 'Bookings', 'ticket'], ['reservations', 'Reservations', 'users'], ['gate', 'Gate scan', 'scan'], ['track', 'Track flight', 'search'], ['assistance', 'Assistance', 'users']]],
+			['Airports', [['airports', 'Airports', 'building'], ['gates', 'Gates', 'gate'], ['terminals', 'Terminals', 'building'], ['pickups', 'Pick-up points', 'gate'], ['guides', 'Airport guide', 'map']]],
+			['Content', [['notices', 'Notices', 'bell'], ['helpoptions', 'Help options', 'shield']]],
+			['System', [['audit', 'Audit log', 'shield']]],
+		];
+		const item = (t) => `<a href="${root}/admin?tab=${t[0]}" class="${tab === t[0] ? 'active' : ''}" title="${esc(t[1])}">${ICONS[t[2]]}<span>${t[1]}</span></a>`;
+		return '<aside class="fa-sidebar"><button class="fa-sidetoggle" type="button" aria-label="Shrink or widen the menu" title="Shrink or widen the menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg><span>Menu</span></button><nav>' +
+			NAV.map((g) => '<div class="fa-sidegroup"><small>' + g[0] + '</small>' + g[1].map(item).join('') + '</div>').join('') +
+			`<div class="fa-sidegroup fa-sidefoot"><a href="${root}/live-map" title="Live Map">${ICONS.map}<span>Live Map</span></a><a class="fa-sideout" href="${root}/home?viewsite=1" title="View site">${ICONS.out}<span>View site</span></a></div></nav></aside>`;
+	}
+
+	/** Search box and "+ New" menu in the Admin top bar. */
+	adminTools(root) {
+		const NEW = [['flights', 'Flight'], ['bookings', 'Booking'], ['airports', 'Airport'], ['gates', 'Gate'], ['notices', 'Notice'], ['guides', 'Airport guide entry']];
+		return '<div class="fa-admintools"><form class="fa-adminsearch" role="search"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>' +
+			'<input type="search" placeholder="Search flight, PNR or passenger" aria-label="Search flight, PNR or passenger" autocomplete="off" /><kbd>/</kbd></form>' +
+			'<div class="fa-newmenu"><button class="fa-newbtn" type="button" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New</button><div class="fa-newlist" hidden>' +
+			NEW.map((n) => `<a href="${root}/admin?tab=${n[0]}&new=${n[0]}">${n[1]}</a>`).join('') + '</div></div></div>';
+	}
+
+	bindAdminTools(root) {
+		const form = this.querySelector('.fa-adminsearch'), box = form && form.querySelector('input');
+		if (form) form.addEventListener('submit', (e) => {
+			e.preventDefault();
+			const q = box.value.trim();
+			if (!q) return;
+			// A flight number such as AI101 goes to Flights; a booking code or a name goes to Bookings.
+			const tab = /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(q.toUpperCase()) ? 'flights' : 'bookings';
+			location.href = root + '/admin?tab=' + tab + '&q=' + encodeURIComponent(q);
+		});
+		if (!this._slashBound) {
+			this._slashBound = true;
+			document.addEventListener('keydown', (e) => {
+				const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+				if (e.key === '/' && !typing) { const b = this.querySelector('.fa-adminsearch input'); if (b) { e.preventDefault(); b.focus(); } }
+			});
+		}
+		const nb = this.querySelector('.fa-newbtn'), list = this.querySelector('.fa-newlist');
+		if (nb && list) {
+			nb.addEventListener('click', (e) => { e.stopPropagation(); list.hidden = !list.hidden; nb.setAttribute('aria-expanded', String(!list.hidden)); });
+			document.addEventListener('click', () => { list.hidden = true; nb.setAttribute('aria-expanded', 'false'); });
+		}
+		const tg = this.querySelector('.fa-sidetoggle');
+		if (tg) tg.addEventListener('click', () => {
+			const min = this.classList.toggle('fa-sidemin');
+			try { localStorage.setItem('faSide', min ? 'min' : 'wide'); } catch (e) {}
+		});
+	}
+
+	/** The rows of the audit table (time, person, action badge, item, what changed, status). */
+	auditRows(events) {
+		if (!events.length) return '<tr><td colspan="6"><div class="fa-msg">Nothing has been recorded for this time range.</div></td></tr>';
+		const ICON = {
+			created: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+			edited: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+			deleted: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 13h8l1-13M9 7V4h6v3"/></svg>',
+			login: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>',
+			failed: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+			other: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="4"/></svg>',
+		};
+		const kind = (a) => /^Created/.test(a) ? ['created', 'Created'] : /^Edited/.test(a) ? ['edited', 'Edited'] : /^Deleted/.test(a) ? ['deleted', 'Deleted'] : /^Failed/i.test(a) ? ['failed', 'Failed login'] : /login/i.test(a) ? ['login', 'Login'] : /Logged out/i.test(a) ? ['login', 'Logged out everywhere'] : /boarded/i.test(a) ? ['edited', 'Boarded'] : /Sync/i.test(a) ? ['edited', 'Sync'] : ['other', a];
+		const day = (d) => { const t = new Date(), y = new Date(Date.now() - 86400000); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], {day: 'numeric', month: 'short', year: 'numeric'}); };
+		const changes = (e) => {
+			let text = String(e.summary || '');
+			if (/^Edited/.test(e.action) || /^Changed /.test(text)) {
+				text = text.replace(/^Changed [^:]*: /, '');
+				const parts = text.split('; ').map((p) => {
+					const m = p.match(/^(.*?): (.*?) \u2192 (.*)$/) || p.match(/^(.*?) (\S+) \u2192 (\S+)$/);
+					return m ? '<span class="fa-chg"><b>' + esc(m[1]) + '</b><del>' + esc(m[2]) + '</del><i>&rarr;</i><ins>' + esc(m[3]) + '</ins></span>' : '<span class="fa-chg">' + esc(p) + '</span>';
+				});
+				return parts.join('');
+			}
+			if (/^Created/.test(e.action)) { text = text.replace(/^Added [^(]*\(?/, '').replace(/\)$/, ''); return text ? text.split(/[;,] /).map((p) => '<span class="fa-chg">' + esc(p) + '</span>').join('') : '<span class="fa-muted">New record</span>'; }
+			if (/^Deleted/.test(e.action)) return '<span class="fa-muted">Record removed</span>';
+			return text ? esc(text) : '<span class="fa-muted">-</span>';
+		};
+		return events.map((e) => {
+			const d = new Date(e.time), k = kind(e.action), plain = /^(Login|Account)$/.test(e.recordType);
+			const fail = e.result !== 'Done', reason = (String(e.result).match(/HTTP \d+/) || [''])[0];
+			return '<tr><td><span data-v="' + (d.getTime() || 0) + '" title="' + esc(d.toLocaleString()) + '"><b>' + esc(day(d)) + '</b><br><small>' + esc(d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})) + '</small></span></td>' +
+				'<td><b>' + esc(e.actorName || '-') + '</b><br><small>' + esc(e.actorEmail) + (e.ipAddress && /login/i.test(e.action) ? ' &middot; ' + esc(e.ipAddress) : '') + '</small></td>' +
+				'<td><span class="fa-act fa-act--' + k[0] + '">' + ICON[k[0]] + esc(k[1]) + '</span></td>' +
+				'<td>' + (plain ? '<b>' + (e.recordType === 'Login' ? 'Sign-in' : 'Account sessions') + '</b>' : '<b>' + esc(e.recordLabel || '-') + '</b><br><small>' + esc(e.recordType) + '</small>') + '</td>' +
+				'<td class="fa-changes">' + changes(e) + '</td>' +
+				'<td><span class="fa-st ' + (fail ? 'bad' : 'ok') + '">' + (fail ? '&#10005; Failed' : '&#10003; Done') + '</span>' + (reason ? '<br><small>' + esc(reason) + '</small>' : '') + '</td></tr>';
+		}).join('');
+	}
+
+	/** Time range and CSV download of the audit log. */
+	bindAudit(view) {
+		const events = this._auditEvents || [];
+		const range = view.querySelector('.fa-auditrange'), body = view.querySelector('.fa-audit tbody');
+		if (range && body) range.addEventListener('change', () => {
+			const days = Number(range.value);
+			const start = days === 1 ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : days ? Date.now() - days * 86400000 : 0;
+			body.innerHTML = this.auditRows(events.filter((e) => !start || Date.parse(e.time) >= start));
+		});
+		const csv = view.querySelector('.fa-auditcsv');
+		if (csv) csv.addEventListener('click', () => {
+			const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+			const rows = [['Date and time', 'Person', 'Email', 'Action', 'Item', 'Record type', 'What changed', 'Status', 'IP address']].concat(events.map((e) => [new Date(e.time).toLocaleString(), e.actorName, e.actorEmail, e.action, e.recordLabel, e.recordType, e.summary, e.result, e.ipAddress]));
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+			a.download = 'audit-log-' + new Date().toISOString().slice(0, 10) + '.csv';
+			document.body.appendChild(a); a.click(); a.remove();
+		});
 	}
 
 	adminTable(headers, rows) {
