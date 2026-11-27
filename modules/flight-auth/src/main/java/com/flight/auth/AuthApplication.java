@@ -1,5 +1,7 @@
 package com.flight.auth;
 
+import com.flight.audit.AuditConstants;
+import com.flight.audit.AuditStore;
 import com.liferay.portal.kernel.json.JSONFactoryUtil;
 import com.liferay.portal.kernel.json.JSONObject;
 import com.liferay.portal.kernel.log.Log;
@@ -61,6 +63,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.jaxrs.whiteboard.JaxrsWhiteboardConstants;
 
 /**
@@ -78,6 +81,9 @@ import org.osgi.service.jaxrs.whiteboard.JaxrsWhiteboardConstants;
 	service = Application.class
 )
 public class AuthApplication extends Application {
+
+	@Reference
+	private AuditStore _auditStore;
 
 	private static final Log _log = LogFactoryUtil.getLog(AuthApplication.class);
 
@@ -115,7 +121,7 @@ public class AuthApplication extends Application {
 	@POST
 	@Path("/login")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response login(String body) {
+	public Response login(@Context HttpServletRequest request, String body) {
 		try {
 			JSONObject input = JSONFactoryUtil.createJSONObject(body);
 
@@ -137,6 +143,19 @@ public class AuthApplication extends Application {
 			if (result != Authenticator.SUCCESS) {
 				// No lock-out (it would let anyone block a real user). A short pause just slows down password guessing.
 				Thread.sleep(1000);
+
+				// Audit failed login attempt
+				_auditStore.writeFailure(
+					null, // No user since authentication failed
+					AuditConstants.Category.AUTHENTICATION,
+					AuditConstants.Action.LOGIN_FAILED,
+					AuditConstants.RecordType.USER,
+					"",
+					email,
+					"Failed login attempt for " + email,
+					"Incorrect email or password",
+					getClientIpAddress(request)
+				);
 
 				return _error(401, "Incorrect email or password.");
 			}
@@ -176,7 +195,7 @@ public class AuthApplication extends Application {
 	@POST
 	@Path("/verify")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response verify(String body) {
+	public Response verify(@Context HttpServletRequest request, String body) {
 		try {
 			JSONObject input = JSONFactoryUtil.createJSONObject(body);
 
@@ -201,6 +220,19 @@ public class AuthApplication extends Application {
 				MessageDigest.isEqual(_hash(id, code).getBytes(StandardCharsets.UTF_8), challenge.codeHash.getBytes(StandardCharsets.UTF_8));
 
 			if (!right) {
+				// Audit failed verification attempt
+				_auditStore.writeFailure(
+					null,
+					AuditConstants.Category.AUTHENTICATION,
+					AuditConstants.Action.LOGIN_FAILED,
+					AuditConstants.RecordType.USER,
+					"",
+					challenge.email,
+					"Failed verification code for " + challenge.email,
+					"That code is not right",
+					null
+				);
+
 				return _error(401, "That code is not right.");
 			}
 
@@ -209,6 +241,27 @@ public class AuthApplication extends Application {
 			JSONObject out = JSONFactoryUtil.createJSONObject();
 
 			out.put("ticket", Tickets.create(challenge.userId));
+
+			// Audit successful login
+			User loggedInUser = UserLocalServiceUtil.fetchUser(challenge.userId);
+			if (loggedInUser != null) {
+				_auditStore.write(
+					loggedInUser,
+					AuditConstants.Category.AUTHENTICATION,
+					AuditConstants.Action.LOGIN,
+					AuditConstants.RecordType.USER,
+					String.valueOf(challenge.userId),
+					loggedInUser.getFullName(),
+					"User logged in via " + challenge.via,
+					AuditConstants.Result.SUCCESS,
+					null,
+					getClientIpAddress(request),
+					null,
+					null,
+					request.getHeader("User-Agent"),
+					null
+				);
+			}
 
 			return Response.ok(out.toString()).build();
 		}
@@ -667,6 +720,23 @@ public class AuthApplication extends Application {
 
 			transport.sendMessage(message, message.getAllRecipients());
 		}
+	}
+
+	/**
+	 * Gets the client IP address from the request, checking X-Forwarded-For and X-Real-IP headers.
+	 */
+	private String getClientIpAddress(HttpServletRequest request) {
+		String ip = request.getHeader("X-Forwarded-For");
+		if (ip == null || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {
+			ip = request.getHeader("X-Real-IP");
+		}
+		if (ip == null || ip.isEmpty() || "unknown".equalsIgnoreCase(ip)) {
+			ip = request.getRemoteAddr();
+		}
+		if (ip != null && ip.contains(",")) {
+			ip = ip.split(",")[0].trim();
+		}
+		return ip;
 	}
 
 }

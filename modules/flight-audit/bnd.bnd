@@ -1,0 +1,5 @@
+Bundle-Name: Flight Status Audit
+Bundle-SymbolicName: com.flight.audit
+Bundle-Version: 1.0.0
+Export-Package: com.flight.audit
+Require-Capability: osgi.extender;filter:="(&(osgi.extender=jsp.taglib)(uri=http://java.sun.com/portlet_2_0))",osgi.ee;filter:="(&(osgi.ee=JavaSE)(version=1.8))"

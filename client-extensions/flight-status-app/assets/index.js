@@ -1095,7 +1095,7 @@ class FlightStatusApp extends HTMLElement {
 		let openHelp = 0;
 		try { openHelp = ((await this.json(ENT.assistance.list)).items || []).filter((x) => x.requestStatus === 'Open').length; } catch (e) {}
 		const apById = Object.fromEntries(airports.map((a) => [a.id, a]));
-		const tabs = [['dashboard', 'Dashboard'], ['flights', 'Flights (' + flights.length + ')'], ['airports', 'Airports (' + airports.length + ')'], ['gates', 'Gates (' + gates.length + ')'], ['bookings', 'Bookings (' + bookings.length + ')'], ['reservations', 'Reservations']];
+		const tabs = [['dashboard', 'Dashboard'], ['flights', 'Flights (' + flights.length + ')'], ['airports', 'Airports (' + airports.length + ')'], ['gates', 'Gates (' + gates.length + ')'], ['bookings', 'Bookings (' + bookings.length + ')'], ['reservations', 'Reservations'], ['audit', 'Audit Log']];
 
 		let body = '';
 		if (tab === 'dashboard') {
@@ -1170,6 +1170,8 @@ class FlightStatusApp extends HTMLElement {
 				'<select class="fa-resstatus"><option value="">All statuses</option><option>Booked</option><option>Checked in</option><option>Booking deleted</option></select>' +
 				'<input class="fa-resdate" type="date" title="Departure date" /><button class="fa-chip fa-resclear" type="button">Clear</button><span class="fa-rescount"></span></div>' +
 				'<div class="fa-tablewrap"><table class="fa-table"><thead><tr>' + heads.map((h) => '<th data-s="' + h[1] + '" class="fa-sortable">' + h[0] + '</th>').join('') + '</tr></thead><tbody></tbody></table></div><div class="fa-msg fa-resempty" hidden>No reservations match.</div>';
+		} else if (tab === 'audit') {
+			body = await this.renderAuditTab(view);
 		} else {
 			const E = ENT[tab], items = tab === 'airports' ? airports : tab === 'gates' ? gates : (await this.jsonAll(E.list)).items;
 			this._adminItems = items;
@@ -2891,6 +2893,235 @@ class FlightStatusApp extends HTMLElement {
 				terminals[t].map((g) => `<div class="fa-card"><span class="fa-ico">${ICONS.gate}</span><b>Gate ${esc(g.gateNumber)}</b><span>Terminal ${esc(g.terminal)}</span></div>`).join('') + '</div></section>').join('') + '</div>' + (items.length ? '' : '<div class="fa-msg">No gates found.</div>'));
 		this.setupFilter(view, {key: 'gates', items: '.fa-card', placeholder: 'Search gate or terminal'});
 	}
+
+	async renderAuditTab(view) {
+		// Fetch filter options and first page
+		let options = {categories: [], actions: [], results: [], recordTypes: [], categoriesDetail: []};
+		try {
+			const res = await fetch('/o/flight-audit/options', {credentials: 'include'});
+			if (res.ok) options = await res.json();
+		} catch (e) {}
+
+		const cat = options.categories || [];
+		const act = options.actions || [];
+		const res = options.results || ['success', 'failure', 'unauthorized', 'forbidden', 'not_found', 'validation_error'];
+		const recTypes = options.recordTypes || [];
+
+		// Build category groups
+		const catGroups = options.categoriesDetail || [
+			{id: 'auth', label: 'Authentication', actions: act.filter(a => ['login', 'login_failed', 'logout', 'logout_all', 'password_change', 'phone_change', 'profile_update'].includes(a))},
+			{id: 'user', label: 'User Management', actions: act.filter(a => a.startsWith('user_'))},
+			{id: 'flight', label: 'Flight Operations', actions: act.filter(a => a.startsWith('flight_'))},
+			{id: 'gate', label: 'Gate Operations', actions: act.filter(a => a.startsWith('gate_'))},
+			{id: 'booking', label: 'Booking Operations', actions: act.filter(a => a.startsWith('booking_'))},
+			{id: 'admin', label: 'Admin Actions', actions: act.filter(a => ['airport_create', 'airport_update', 'airport_delete', 'notice_create', 'notice_update', 'notice_delete', 'guide_create', 'guide_update', 'guide_delete', 'terminal_create', 'terminal_update', 'terminal_delete', 'pickup_create', 'pickup_update', 'pickup_delete', 'helpoption_create', 'helpoption_update', 'helpoption_delete', 'assistance_update', 'feed_sync', 'feed_webhook', 'board_refresh'].includes(a))},
+		];
+
+		// Initial load
+		await this.loadAuditPage(view, 0, {categories: cat, actions: act, results: res, recordTypes: recTypes, catGroups});
+
+		return '';
+	}
+
+	async loadAuditPage(view, page, options, filters = {}) {
+		const params = new URLSearchParams({page: page.toString(), pageSize: '50'});
+		if (filters.category) params.set('category', filters.category);
+		if (filters.action) params.set('action', filters.action);
+		if (filters.result) params.set('result', filters.result);
+		if (filters.actorUserId) params.set('actorUserId', filters.actorUserId);
+		if (filters.recordType) params.set('recordType', filters.recordType);
+		if (filters.recordId) params.set('recordId', filters.recordId);
+		if (filters.startTime) params.set('startTime', filters.startTime);
+		if (filters.endTime) params.set('endTime', filters.endTime);
+		if (filters.search) params.set('search', filters.search);
+		if (filters.sortBy) params.set('sortBy', filters.sortBy);
+		if (filters.sortDir) params.set('sortDir', filters.sortDir);
+
+		let data = {events: [], totalCount: 0, page: 0, pageSize: 50, totalPages: 0, hasNext: false, hasPrevious: false};
+		try {
+			const res = await fetch('/o/flight-audit/events?' + params.toString(), {credentials: 'include'});
+			if (res.ok) data = await res.json();
+		} catch (e) {}
+
+		this._auditState = {page, filters, data, options};
+
+		const catGroups = options.catGroups || [];
+		const cat = options.categories || [];
+		const act = options.actions || [];
+		const res = options.results || [];
+		const recTypes = options.recordTypes || [];
+
+		let html = '<div class="fa-title"><h1>Audit Log</h1><p>Search and filter administrative and user activity across the portal.</p></div>';
+
+		// Filter bar
+		html += '<div class="fa-audit-filters">';
+		html += '<div class="fa-filter-row">';
+		html += '<input class="fa-audit-search" type="search" placeholder="Search in summary, details, user, email..." value="' + esc(filters.search || '') + '" />';
+		html += '</div>';
+		html += '<div class="fa-filter-row">';
+		html += '<select class="fa-audit-cat" aria-label="Category"><option value="">All categories</option>' + catGroups.map(c => '<option value="' + esc(c.id) + '"' + (filters.category === c.id ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select>';
+		html += '<select class="fa-audit-act" aria-label="Action"><option value="">All actions</option>' + act.map(a => '<option value="' + esc(a) + '"' + (filters.action === a ? ' selected' : '') + '>' + esc(a.replace(/_/g, ' ')) + '</option>').join('') + '</select>';
+		html += '<select class="fa-audit-result" aria-label="Result"><option value="">All results</option>' + res.map(r => '<option value="' + esc(r) + '"' + (filters.result === r ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>';
+		html += '<select class="fa-audit-type" aria-label="Record type"><option value="">All record types</option>' + recTypes.map(t => '<option value="' + esc(t) + '"' + (filters.recordType === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>';
+		html += '</div>';
+		html += '<div class="fa-filter-row">';
+		html += '<input class="fa-audit-from" type="datetime-local" value="' + (filters.startTime ? new Date(filters.startTime).toISOString().slice(0, 16) : '') + '" />';
+		html += '<input class="fa-audit-to" type="datetime-local" value="' + (filters.endTime ? new Date(filters.endTime).toISOString().slice(0, 16) : '') + '" />';
+		html += '<button class="fa-btn fa-audit-export" type="button">Export CSV</button>';
+		html += '<button class="fa-btn fa-audit-clear" type="button">Clear filters</button>';
+		html += '</div>';
+		html += '</div>';
+
+		// Results table
+		html += '<div class="fa-tablewrap">';
+		html += '<table class="fa-table fa-audit-table">';
+		html += '<thead><tr>';
+		html += '<th data-s="eventTime" class="fa-sortable" data-dir="desc">Time <span class="fa-sort-indicator">▼</span></th>';
+		html += '<th data-s="category" class="fa-sortable">Category</th>';
+		html += '<th data-s="action" class="fa-sortable">Action</th>';
+		html += '<th data-s="result" class="fa-sortable">Result</th>';
+		html += '<th data-s="actorName" class="fa-sortable">User</th>';
+		html += '<th data-s="recordType" class="fa-sortable">Record Type</th>';
+		html += '<th data-s="recordLabel" class="fa-sortable">Record</th>';
+		html += '<th data-s="summary" class="fa-sortable">Summary</th>';
+		html += '</tr></thead>';
+		html += '<tbody>';
+
+		if (data.events && data.events.length > 0) {
+			for (const ev of data.events) {
+				const time = ev.eventTime ? new Date(ev.eventTime).toLocaleString([], {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '';
+				const resultClass = ev.result === 'success' ? 'success' : ev.result === 'failure' ? 'failure' : 'warning';
+				html += '<tr data-id="' + ev.eventId + '">';
+				html += '<td class="fa-audit-time">' + esc(time) + '</td>';
+				html += '<td><span class="fa-badge ' + (ev.category === 'auth' ? 'ontime' : ev.category === 'user' ? 'departed' : ev.category === 'flight' ? 'boarding' : ev.category === 'gate' ? 'landed' : ev.category === 'booking' ? 'cancelled' : 'ontime') + '">' + esc(ev.category) + '</span></td>';
+				html += '<td>' + esc(ev.action.replace(/_/g, ' ')) + '</td>';
+				html += '<td><span class="fa-badge ' + resultClass + '">' + esc(ev.result) + '</span></td>';
+				html += '<td>' + esc(ev.actorName || 'System') + (ev.actorEmail ? '<br><small>' + esc(ev.actorEmail) + '</small>' : '') + '</td>';
+				html += '<td>' + esc(ev.recordType || '-') + '</td>';
+				html += '<td>' + esc(ev.recordLabel || ev.recordId || '-') + '</td>';
+				html += '<td class="fa-audit-summary">' + esc(ev.summary || '-') + (ev.errorMessage ? '<br><small class="error">' + esc(ev.errorMessage) + '</small>' : '') + '</td>';
+				html += '</tr>';
+			}
+		} else {
+			html += '<tr><td colspan="9" class="fa-msg">No audit events found.</td></tr>';
+		}
+
+		html += '</tbody></table></div>';
+
+		// Pagination
+		const totalPages = data.totalPages || 0;
+		const currentPage = data.page || 0;
+		html += '<div class="fa-pagination">';
+		if (currentPage > 0) html += '<button class="fa-chip" data-page="' + (currentPage - 1) + '">← Previous</button>';
+		html += '<span class="fa-page-info">Page ' + (currentPage + 1) + ' of ' + (totalPages || 1) + ' (' + data.totalCount + ' total)</span>';
+		if (currentPage < totalPages - 1) html += '<button class="fa-chip" data-page="' + (currentPage + 1) + '">Next →</button>';
+		html += '</div>';
+
+		view.innerHTML = html;
+
+		// Bind events
+		this.bindAuditEvents(view, options);
+	}
+
+	bindAuditEvents(view, options) {
+		// Search
+		const search = view.querySelector('.fa-audit-search');
+		if (search) {
+			let timeout;
+			search.addEventListener('input', () => {
+				clearTimeout(timeout);
+				timeout = setTimeout(() => {
+					this.loadAuditPage(view, 0, options, {...this._auditState.filters, search: search.value});
+				}, 300);
+			});
+		}
+
+		// Filters
+		const applyFilters = () => {
+			const filters = {
+				category: view.querySelector('.fa-audit-cat')?.value || '',
+				action: view.querySelector('.fa-audit-act')?.value || '',
+				result: view.querySelector('.fa-audit-result')?.value || '',
+				recordType: view.querySelector('.fa-audit-type')?.value || '',
+				startTime: view.querySelector('.fa-audit-from')?.value ? new Date(view.querySelector('.fa-audit-from').value).getTime() : 0,
+				endTime: view.querySelector('.fa-audit-to')?.value ? new Date(view.querySelector('.fa-audit-to').value).getTime() : 0,
+				search: view.querySelector('.fa-audit-search')?.value || ''
+			};
+			this.loadAuditPage(view, 0, options, filters);
+		};
+
+		['.fa-audit-cat', '.fa-audit-act', '.fa-audit-result', '.fa-audit-type'].forEach(sel => {
+			const el = view.querySelector(sel);
+			if (el) el.addEventListener('change', applyFilters);
+		});
+
+		['.fa-audit-from', '.fa-audit-to'].forEach(sel => {
+			const el = view.querySelector(sel);
+			if (el) el.addEventListener('change', applyFilters);
+		});
+
+		// Clear filters
+		const clearBtn = view.querySelector('.fa-audit-clear');
+		if (clearBtn) {
+			clearBtn.addEventListener('click', () => {
+				view.querySelectorAll('.fa-audit-cat, .fa-audit-act, .fa-audit-result, .fa-audit-type, .fa-audit-from, .fa-audit-to, .fa-audit-search').forEach(el => el.value = '');
+				this.loadAuditPage(view, 0, options, {});
+			});
+		}
+
+		// Export
+		const exportBtn = view.querySelector('.fa-audit-export');
+		if (exportBtn) {
+			exportBtn.addEventListener('click', async () => {
+				const filters = this._auditState?.filters || {};
+				const params = new URLSearchParams();
+				Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v); });
+				params.set('pageSize', '2000');
+				try {
+					const res = await fetch('/o/flight-audit/export?' + params.toString(), {credentials: 'include'});
+					if (res.ok) {
+						const csv = await res.text();
+						const blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
+						const url = URL.createObjectURL(blob);
+						const a = document.createElement('a');
+						a.href = url;
+						a.download = 'audit-log-' + new Date().toISOString().slice(0, 10) + '.csv';
+						a.click();
+						URL.revokeObjectURL(url);
+					}
+				} catch (e) {
+					this.toast('Export failed: ' + e.message);
+				}
+			});
+		}
+
+		// Pagination
+		view.querySelectorAll('[data-page]').forEach(btn => {
+			btn.addEventListener('click', () => {
+				const page = parseInt(btn.dataset.page, 10);
+				this.loadAuditPage(view, page, options, this._auditState?.filters || {});
+			});
+		});
+
+		// Sorting
+		view.querySelectorAll('.fa-audit-table th.fa-sortable').forEach(th => {
+			th.addEventListener('click', () => {
+				const field = th.dataset.s;
+				const currentDir = th.dataset.dir || 'desc';
+				const newDir = currentDir === 'desc' ? 'asc' : 'desc';
+				view.querySelectorAll('.fa-audit-table th.fa-sortable').forEach(h => {
+					h.dataset.dir = 'desc';
+					const ind = h.querySelector('.fa-sort-indicator');
+					if (ind) ind.textContent = '▼';
+				});
+				th.dataset.dir = newDir;
+				const ind = th.querySelector('.fa-sort-indicator');
+				if (ind) ind.textContent = newDir === 'asc' ? '▲' : '▼';
+				this.loadAuditPage(view, 0, options, {...this._auditState.filters, sortBy: field, sortDir: newDir});
+			});
+		});
+	}
+
 }
 
 if (!customElements.get('flight-status-app')) {
