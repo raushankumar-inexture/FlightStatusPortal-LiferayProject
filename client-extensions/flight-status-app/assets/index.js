@@ -495,7 +495,7 @@ class FlightStatusApp extends HTMLElement {
 		const crumbs = (!adminMode && crumbLabel && !['home', 'login', 'register'].includes(current))
 			? '<nav class="fa-crumbs" aria-label="Breadcrumb"><a href="' + root + '/home">Home</a><span>&rsaquo;</span><b>' + esc(crumbLabel) + '</b></nav>' : '';
 
-		const sideItems = [['dashboard', 'Dashboard', 'grid'], ['flights', 'Flights', 'plane'], ['airports', 'Airports', 'building'], ['gates', 'Gates', 'gate'], ['bookings', 'Bookings', 'ticket'], ['reservations', 'Reservations', 'users'], ['gate', 'Gate scan', 'scan'], ['track', 'Track flight', 'search'], ['assistance', 'Assistance', 'users'], ['notices', 'Notices', 'bell'], ['guides', 'Airport guide', 'map'], ['terminals', 'Terminals', 'building'], ['pickups', 'Pick-up points', 'gate'], ['helpoptions', 'Help options', 'shield']];
+		const sideItems = [['dashboard', 'Dashboard', 'grid'], ['flights', 'Flights', 'plane'], ['airports', 'Airports', 'building'], ['gates', 'Gates', 'gate'], ['bookings', 'Bookings', 'ticket'], ['reservations', 'Reservations', 'users'], ['gate', 'Gate scan', 'scan'], ['track', 'Track flight', 'search'], ['assistance', 'Assistance', 'users'], ['notices', 'Notices', 'bell'], ['guides', 'Airport guide', 'map'], ['terminals', 'Terminals', 'building'], ['pickups', 'Pick-up points', 'gate'], ['helpoptions', 'Help options', 'shield'], ['audit', 'Audit log', 'shield']];
 		const sidebar = sidebarMode ? '<aside class="fa-sidebar"><nav>' + sideItems.map((t) => `<a href="${root}/admin?tab=${t[0]}" class="${tab === t[0] ? 'active' : ''}">${ICONS[t[2]]}<span>${t[1]}</span></a>`).join('') +
 			`<a href="${root}/live-map">${ICONS.map}<span>Live Map</span></a><a class="fa-sideout" href="${root}/home?viewsite=1">${ICONS.out}<span>View site</span></a></nav></aside>` : '';
 		this.classList.toggle('has-sidebar', sidebarMode);
@@ -1171,7 +1171,7 @@ class FlightStatusApp extends HTMLElement {
 				'<input class="fa-resdate" type="date" title="Departure date" /><button class="fa-chip fa-resclear" type="button">Clear</button><span class="fa-rescount"></span></div>' +
 				'<div class="fa-tablewrap"><table class="fa-table"><thead><tr>' + heads.map((h) => '<th data-s="' + h[1] + '" class="fa-sortable">' + h[0] + '</th>').join('') + '</tr></thead><tbody></tbody></table></div><div class="fa-msg fa-resempty" hidden>No reservations match.</div>';
 		} else if (tab === 'audit') {
-			body = await this.renderAuditTab(view);
+			body = '<div class="fa-auditroot"><div class="fa-skel"><i></i><i></i><i></i></div></div>';
 		} else {
 			const E = ENT[tab], items = tab === 'airports' ? airports : tab === 'gates' ? gates : (await this.jsonAll(E.list)).items;
 			this._adminItems = items;
@@ -1194,6 +1194,7 @@ class FlightStatusApp extends HTMLElement {
 		if (adminSearch[tab]) this.setupFilter(view, {key: 'admin-' + tab, items: '.fa-table tbody tr', placeholder: adminSearch[tab], table: true});
 		if (tab === 'reservations') this.bindReservations(view, reservations);
 		if (tab === 'gate') this.bindGate(view);
+		if (tab === 'audit') await this.renderAuditTab(view.querySelector('.fa-auditroot'));
 		if (tab === 'track') {
 			this.bindTrack(view.querySelector('.fa-trackslot'));
 			fetch('/o/flight-feed/status', {credentials: 'include'}).then((r) => r.json()).then((st) => { view.querySelector('.fa-trackquota').textContent = st.enabled ? 'Flight data lookups used this month: ' + st.callsThisMonth + ' of ' + st.monthlyLimit + ' (shared with the daily sync). Live aircraft tracking has no limit.' : 'The flight data service is not connected. Live aircraft tracking still works.'; }).catch(() => {});
@@ -2902,20 +2903,11 @@ class FlightStatusApp extends HTMLElement {
 			if (res.ok) options = await res.json();
 		} catch (e) {}
 
-		const cat = options.categories || [];
-		const act = options.actions || [];
-		const res = options.results || ['success', 'failure', 'unauthorized', 'forbidden', 'not_found', 'validation_error'];
+		const catGroups = Array.isArray(options.categories) ? options.categories.filter((c) => c && typeof c === 'object') : [];
+		const cat = catGroups.map((c) => c.id);
+		const act = (options.actions || []).filter((x) => typeof x === 'string');
+		const res = (options.results && options.results.length ? options.results : ['success', 'failure', 'unauthorized', 'forbidden', 'not_found', 'validation_error']);
 		const recTypes = options.recordTypes || [];
-
-		// Build category groups
-		const catGroups = options.categoriesDetail || [
-			{id: 'auth', label: 'Authentication', actions: act.filter(a => ['login', 'login_failed', 'logout', 'logout_all', 'password_change', 'phone_change', 'profile_update'].includes(a))},
-			{id: 'user', label: 'User Management', actions: act.filter(a => a.startsWith('user_'))},
-			{id: 'flight', label: 'Flight Operations', actions: act.filter(a => a.startsWith('flight_'))},
-			{id: 'gate', label: 'Gate Operations', actions: act.filter(a => a.startsWith('gate_'))},
-			{id: 'booking', label: 'Booking Operations', actions: act.filter(a => a.startsWith('booking_'))},
-			{id: 'admin', label: 'Admin Actions', actions: act.filter(a => ['airport_create', 'airport_update', 'airport_delete', 'notice_create', 'notice_update', 'notice_delete', 'guide_create', 'guide_update', 'guide_delete', 'terminal_create', 'terminal_update', 'terminal_delete', 'pickup_create', 'pickup_update', 'pickup_delete', 'helpoption_create', 'helpoption_update', 'helpoption_delete', 'assistance_update', 'feed_sync', 'feed_webhook', 'board_refresh'].includes(a))},
-		];
 
 		// Initial load
 		await this.loadAuditPage(view, 0, {categories: cat, actions: act, results: res, recordTypes: recTypes, catGroups});
@@ -2951,7 +2943,7 @@ class FlightStatusApp extends HTMLElement {
 		const res = options.results || [];
 		const recTypes = options.recordTypes || [];
 
-		let html = '<div class="fa-title"><h1>Audit Log</h1><p>Search and filter administrative and user activity across the portal.</p></div>';
+		let html = '<div class="fa-head"><h2>Audit log</h2></div><p class="fa-panelnote">Who did what and when, with the old and new values. Newest first. Nobody can change it from here.</p>';
 
 		// Filter bar
 		html += '<div class="fa-audit-filters">';
@@ -2989,7 +2981,7 @@ class FlightStatusApp extends HTMLElement {
 
 		if (data.events && data.events.length > 0) {
 			for (const ev of data.events) {
-				const time = ev.eventTime ? new Date(ev.eventTime).toLocaleString([], {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '';
+				const time = ev.eventTime ? new Date(Number(ev.eventTime)).toLocaleString([], {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '';
 				const resultClass = ev.result === 'success' ? 'success' : ev.result === 'failure' ? 'failure' : 'warning';
 				html += '<tr data-id="' + ev.eventId + '">';
 				html += '<td class="fa-audit-time">' + esc(time) + '</td>';
@@ -2999,7 +2991,8 @@ class FlightStatusApp extends HTMLElement {
 				html += '<td>' + esc(ev.actorName || 'System') + (ev.actorEmail ? '<br><small>' + esc(ev.actorEmail) + '</small>' : '') + '</td>';
 				html += '<td>' + esc(ev.recordType || '-') + '</td>';
 				html += '<td>' + esc(ev.recordLabel || ev.recordId || '-') + '</td>';
-				html += '<td class="fa-audit-summary">' + esc(ev.summary || '-') + (ev.errorMessage ? '<br><small class="error">' + esc(ev.errorMessage) + '</small>' : '') + '</td>';
+				const changeTags = ev.details ? String(ev.details).split('; ').map((p) => { const m = p.match(/^(.*?): (.*?) \u2192 (.*)$/); return m ? '<span class="fa-chg"><b>' + esc(m[1]) + '</b><del>' + esc(m[2]) + '</del><i>&rarr;</i><ins>' + esc(m[3]) + '</ins></span>' : '<span class="fa-chg">' + esc(p) + '</span>'; }).join('') : '';
+				html += '<td class="fa-audit-summary">' + esc(ev.summary || '-') + (changeTags ? '<div class="fa-changes">' + changeTags + '</div>' : '') + (ev.errorMessage ? '<br><small class="error">' + esc(ev.errorMessage) + '</small>' : '') + '</td>';
 				html += '</tr>';
 			}
 		} else {

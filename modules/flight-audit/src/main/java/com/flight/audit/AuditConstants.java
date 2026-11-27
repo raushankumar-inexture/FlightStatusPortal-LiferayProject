@@ -15,7 +15,7 @@ public final class AuditConstants {
 
 	/** Audit event categories */
 	public static final class Category {
-		public static final String AUTHENTICATION = "authentication";
+		public static final String AUTHENTICATION = "auth";
 		public static final String USER_MANAGEMENT = "user_management";
 		public static final String FLIGHT_OPERATIONS = "flight_operations";
 		public static final String GATE_OPERATIONS = "gate_operations";

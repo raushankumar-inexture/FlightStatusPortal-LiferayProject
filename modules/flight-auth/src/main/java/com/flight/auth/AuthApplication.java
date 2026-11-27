@@ -171,6 +171,12 @@ public class AuthApplication extends Application {
 			if (UserLocalServiceUtil.hasRoleUser(companyId, "Administrator", user.getUserId(), true)) {
 				out.put("ticket", Tickets.create(user.getUserId()));
 
+				// Audit the administrator login (administrators skip the login code)
+				_auditStore.write(
+					user, AuditConstants.Category.AUTHENTICATION, AuditConstants.Action.LOGIN, AuditConstants.RecordType.USER,
+					String.valueOf(user.getUserId()), user.getFullName(), "Administrator logged in with email and password",
+					AuditConstants.Result.SUCCESS, null, getClientIpAddress(request), null, null, request.getHeader("User-Agent"), null);
+
 				return Response.ok(out.toString()).build();
 			}
 

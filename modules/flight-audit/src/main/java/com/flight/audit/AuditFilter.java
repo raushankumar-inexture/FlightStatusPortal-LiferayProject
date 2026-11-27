@@ -33,8 +33,8 @@ import java.util.Set;
  */
 @Component(
 	property = {
-		"osgi.http.whiteboard.filter.pattern=/o/*",
-		"service.ranking:Integer=100"
+		"after-filter=Virtual Host Filter", "dispatcher=REQUEST", "servlet-context-name=",
+		"servlet-filter-name=Flight Audit Filter", "url-pattern=/*"
 	},
 	service = Filter.class,
 	immediate = true
@@ -45,6 +45,9 @@ public class AuditFilter implements Filter {
 
 	@Reference
 	private AuditStore _auditStore;
+
+	@Reference
+	private com.liferay.object.service.ObjectEntryLocalService _objectEntryLocalService;
 
 	// Endpoints that should NOT be audited (read-only, high volume, etc.)
 	private static final Set<String> EXCLUDED_PATHS = new HashSet<>(Arrays.asList(
@@ -99,6 +102,12 @@ public class AuditFilter implements Filter {
 			return;
 		}
 
+		// Login and code checks are written by flight-auth itself (it knows who the person is): skip them here
+		if (requestUri.equals("/o/flight-auth/login") || requestUri.equals("/o/flight-auth/verify")) {
+			chain.doFilter(request, response);
+			return;
+		}
+
 		// Skip excluded paths
 		if (isExcluded(requestUri)) {
 			chain.doFilter(request, response);
@@ -143,14 +152,41 @@ public class AuditFilter implements Filter {
 		auditContext.requestId = requestId;
 		auditContext.user = user;
 
-		// For create/update, we might want to capture the request body
+		HttpServletRequest forward = httpRequest;
+
+		// Read the body once (the real handler still gets it) to see which fields were sent
 		if (shouldCaptureBody(method, requestUri)) {
-			auditContext.requestBody = captureRequestBody(httpRequest);
+			try {
+				byte[] bytes = httpRequest.getInputStream().readAllBytes();
+				auditContext.requestBody = (bytes.length > 1024 * 1024) ? "" : new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+				forward = new BodyRequest(httpRequest, bytes);
+			}
+			catch (Exception e) {
+				_log.error("Could not read the request body for the audit log", e);
+			}
+		}
+
+		// Remember how the record looked before an edit or delete
+		if ((action.endsWith("_update") || action.endsWith("_delete")) && requestUri.startsWith("/o/c/")) {
+			try {
+				String id = extractRecordId(requestUri, action);
+
+				if (!id.isEmpty()) {
+					com.liferay.object.model.ObjectEntry old = _objectEntryLocalService.fetchObjectEntry(Long.parseLong(id));
+
+					if (old != null) {
+						auditContext.before = new java.util.HashMap<>(old.getValues());
+					}
+				}
+			}
+			catch (Exception e) {
+				_log.warn("Could not read the old values for the audit log", e);
+			}
 		}
 
 		// Execute the request
 		try {
-			chain.doFilter(request, response);
+			chain.doFilter(forward, response);
 
 			// Determine result based on response status
 			auditContext.result = getResultFromStatus(httpResponse.getStatus());
@@ -360,8 +396,14 @@ public class AuditFilter implements Filter {
 			try {
 				String category = AuditConstants.getCategoryForAction(context.action);
 				String recordId = extractRecordId(context.requestUri, context.action);
-				String recordLabel = extractRecordLabel(context.requestBody, context.action);
+				String recordLabel = (context.before != null) ? labelOf(context.before) : "";
+
+				if (recordLabel.isEmpty()) {
+					recordLabel = extractRecordLabel(context.requestBody, context.action);
+				}
+
 				String summary = buildSummary(context, recordLabel);
+				String changes = describeChanges(context);
 
 				_auditStore.write(
 					context.user,
@@ -372,7 +414,7 @@ public class AuditFilter implements Filter {
 					recordLabel,
 					summary,
 					context.result,
-					context.requestBody,
+					changes,
 					context.ipAddress,
 					context.sessionId,
 					context.requestId,
@@ -438,6 +480,191 @@ public class AuditFilter implements Filter {
 		return sb.toString();
 	}
 
+
+	/** The words that name a record: the first of these fields that has a value. */
+	private static String labelOf(java.util.Map<String, ? extends Object> values) {
+		for (String key : new String[] {"flightNumber", "pnr", "gateNumber", "code", "title", "name", "label", "message"}) {
+			String text = norm(values.get(key));
+
+			if (!text.isEmpty()) {
+				return text;
+			}
+		}
+
+		return "";
+	}
+
+	/** Old value to new value for an edit, or the main fields of a new record. Never the raw request body. */
+	private String describeChanges(AuditContext context) {
+		if ((context.requestBody == null) || context.requestBody.isEmpty() || context.action.endsWith("_delete")) {
+			return "";
+		}
+
+		try {
+			com.liferay.portal.kernel.json.JSONObject now = com.liferay.portal.kernel.json.JSONFactoryUtil.createJSONObject(context.requestBody);
+			StringBuilder out = new StringBuilder();
+			boolean update = context.action.endsWith("_update");
+
+			for (java.util.Iterator<String> keys = now.keys(); keys.hasNext();) {
+				String key = keys.next();
+
+				if (IGNORED_FIELDS.contains(key)) {
+					continue;
+				}
+
+				String after = norm(now.get(key));
+				String old = update && (context.before != null) ? norm(context.before.get(key)) : "";
+
+				if (update ? after.equals(old) : after.isEmpty()) {
+					continue;
+				}
+
+				if (out.length() > 0) {
+					out.append("; ");
+				}
+
+				out.append(human(key)).append(": ");
+
+				if (update) {
+					out.append(show(old.isEmpty() ? "-" : old)).append(" → ");
+				}
+
+				out.append(show(after.isEmpty() ? "-" : after));
+			}
+
+			return (out.length() == 0) ? (update ? "No field changed" : "") : out.toString();
+		}
+		catch (Exception e) {
+			return "";
+		}
+	}
+
+	private static final java.util.List<String> IGNORED_FIELDS = Arrays.asList(
+		"id", "dateCreated", "dateModified", "creator", "status", "actions", "scopeKey", "externalReferenceCode",
+		"siteId", "r_creator", "keywords", "taxonomyCategoryBriefs");
+
+	/** A value as plain text that can be compared: choice keys, numbers and dates look the same on both sides. */
+	private static String norm(Object value) {
+		if (value == null) {
+			return "";
+		}
+
+		if (value instanceof com.liferay.portal.kernel.json.JSONObject) {
+			com.liferay.portal.kernel.json.JSONObject object = (com.liferay.portal.kernel.json.JSONObject)value;
+
+			if (object.has("key")) {
+				return object.getString("key");
+			}
+
+			return object.has("id") ? object.getString("id") : object.toString();
+		}
+
+		if (value instanceof java.util.Date) {
+			return iso(((java.util.Date)value).getTime());
+		}
+
+		String text = value.toString().trim();
+
+		if (text.matches("\\d{4}-\\d\\d-\\d\\d[T ].*")) {
+			try {
+				return iso(java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli());
+			}
+			catch (Exception e) {
+				return text;
+			}
+		}
+
+		if ((value instanceof Number) || text.matches("-?\\d+(\\.\\d+)?")) {
+			try {
+				return new java.math.BigDecimal(text).stripTrailingZeros().toPlainString();
+			}
+			catch (NumberFormatException e) {
+				return text;
+			}
+		}
+
+		return text;
+	}
+
+	private static String iso(long millis) {
+		return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneId.of("UTC")).format(
+			java.time.Instant.ofEpochMilli(millis));
+	}
+
+	/** A value for people to read: dates in the server's time zone, long texts cut. */
+	private static String show(String text) {
+		if (text.matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z")) {
+			return java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", java.util.Locale.ENGLISH).withZone(
+				java.time.ZoneId.systemDefault()).format(java.time.Instant.parse(text));
+		}
+
+		return (text.length() > 70) ? text.substring(0, 69) + "…" : text;
+	}
+
+	/** delayMinutes becomes "Delay minutes"; r_originAirport_c_airportId becomes "Origin airport". */
+	private static String human(String key) {
+		String name = key;
+
+		if (name.startsWith("r_") && name.contains("_c_")) {
+			name = name.substring(2, name.indexOf("_c_"));
+		}
+
+		String spaced = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replace('_', ' ').toLowerCase(java.util.Locale.ENGLISH);
+
+		return Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
+	}
+
+	/** The request with its body read once already, so the real handler can still read it. */
+	private static class BodyRequest extends jakarta.servlet.http.HttpServletRequestWrapper {
+
+		BodyRequest(HttpServletRequest request, byte[] bytes) {
+			super(request);
+
+			_bytes = bytes;
+		}
+
+		@Override
+		public jakarta.servlet.ServletInputStream getInputStream() {
+			java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(_bytes);
+
+			return new jakarta.servlet.ServletInputStream() {
+
+				@Override
+				public int read() {
+					return in.read();
+				}
+
+				@Override
+				public int read(byte[] buffer, int off, int len) {
+					return in.read(buffer, off, len);
+				}
+
+				@Override
+				public boolean isFinished() {
+					return in.available() == 0;
+				}
+
+				@Override
+				public boolean isReady() {
+					return true;
+				}
+
+				@Override
+				public void setReadListener(jakarta.servlet.ReadListener listener) {
+				}
+
+			};
+		}
+
+		@Override
+		public java.io.BufferedReader getReader() {
+			return new java.io.BufferedReader(new java.io.InputStreamReader(getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+		}
+
+		private final byte[] _bytes;
+
+	}
+
 	private static class AuditContext {
 		String requestUri;
 		String method;
@@ -448,6 +675,7 @@ public class AuditFilter implements Filter {
 		String requestId;
 		User user;
 		String requestBody;
+		java.util.Map<String, java.io.Serializable> before;
 		String result;
 		String errorMessage;
 		String recordLabel;

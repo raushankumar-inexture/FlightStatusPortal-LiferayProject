@@ -656,8 +656,8 @@ flight-status-app .fa-forgot, flight-status-app .fa-authbody .fa-alt a { color: 
 flight-status-app .fa-or::before, flight-status-app .fa-or::after { border-color: rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .18); }
 flight-status-app .fa-google { border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .08); color: #fff; }
 flight-status-app .fa-google:hover { background: rgba(255, 255, 255, .16); }
-flight-status-app .fa-authform input, flight-status-app .fa-authform select { border-color: rgba(255, 255, 255, .2); background-color: rgba(255, 255, 255, .07); color: #fff; }
-flight-status-app .fa-authform label { color: #e6eeff; }
+flight-status-app .fa-authpage .fa-authform input, flight-status-app .fa-authpage .fa-authform select { border-color: rgba(255, 255, 255, .2); background-color: rgba(255, 255, 255, .07); color: #fff; }
+flight-status-app .fa-authpage .fa-authform label { color: #e6eeff; }
 
 /* Live Map: one glass tool bar, dark map */
 flight-status-app .fa-livetools { display: flex; flex-wrap: wrap; gap: .85rem 1rem; margin-bottom: 1.25rem; padding: 1rem; border: 1px solid var(--g-line); border-radius: 22px; background: var(--g-fill); backdrop-filter: blur(14px); }
@@ -737,3 +737,34 @@ flight-status-app .fa-vbtn { position: absolute; z-index: 6; top: 5.75rem; right
 flight-status-app .fa-vbtn:hover { background: rgba(6, 14, 40, .8); transform: scale(1.06); }
 flight-status-app .fa-vbtn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media print { flight-status-app .fa-vbtn { display: none; } }
+
+/* ===== Admin: undo clashes with the generic admin styles in components.css ===== */
+flight-status-app .fa-adminshell { min-height: 0; }
+flight-status-app .fa-sidebar { display: block; width: auto; padding: .75rem; border-right: 1px solid var(--fa-line); max-height: calc(100vh - var(--fa-top, 0px) - 9rem); overflow-y: auto; }
+flight-status-app .fa-sidebar nav { display: grid; gap: .2rem; padding: 0; overflow: visible; }
+flight-status-app .fa-sidebar a { margin: 0; }
+flight-status-app .fa-sidebar .fa-ico { width: auto; font-size: inherit; text-align: inherit; }
+flight-status-app .fa-donutwrap { position: static; width: auto; height: auto; margin: 0; }
+flight-status-app .fa-dbars { flex-direction: row; gap: .6rem; }
+flight-status-app .fa-dbar { gap: .25rem; }
+flight-status-app .fa-dbar i { flex: none; }
+flight-status-app .fa-dbar b { min-width: 0; text-align: center; }
+flight-status-app .fa-dbar span { min-width: 0; text-align: center; }
+flight-status-app .fa-dbars { margin-top: 1.6rem; }
+/* Audit log: old and new values as small tags */
+flight-status-app .fa-audit-summary .fa-changes { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+flight-status-app .fa-chg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .25rem .6rem; border: 1px solid var(--fa-border); border-radius: 10px; background: var(--fa-surface-2); font-size: .86rem; }
+flight-status-app .fa-chg b { color: var(--fa-text-soft); font-weight: 600; }
+flight-status-app .fa-chg del { color: var(--fa-text-muted); }
+flight-status-app .fa-chg ins { color: var(--fa-text); font-weight: 700; text-decoration: none; }
+flight-status-app .fa-chg i { color: var(--fa-text-muted); font-style: normal; }
+/* Audit log: filter bar and table layout */
+flight-status-app .fa-audit-filters { display: grid; gap: .75rem; margin: 0 0 1.25rem; padding: 1rem; border: 1px solid var(--fa-border); border-radius: 18px; background: var(--fa-surface); }
+flight-status-app .fa-audit-filters .fa-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+flight-status-app .fa-audit-filters input, flight-status-app .fa-audit-filters select { flex: 1 1 190px; min-width: 0; min-height: 42px; padding: .5rem .85rem; border: 1px solid var(--fa-border); border-radius: 12px; background: var(--fa-surface-3); color: var(--fa-text); font-size: .92rem; }
+flight-status-app .fa-audit-filters .fa-audit-search { flex: 1 1 100%; }
+flight-status-app .fa-audit-filters .fa-btn { flex: none; min-height: 42px; padding: 0 1.2rem; border-radius: 12px; box-shadow: none; }
+flight-status-app .fa-audit-filters .fa-audit-clear { background: transparent; border: 1px solid var(--fa-border-strong); color: var(--fa-text); }
+flight-status-app .fa-audit-table td:nth-child(3) { text-transform: capitalize; font-weight: 600; white-space: nowrap; }
+flight-status-app .fa-audit-table .fa-audit-time { white-space: nowrap; }
+flight-status-app .fa-pagination { display: flex; align-items: center; justify-content: center; gap: 1rem; padding: 1rem 0; color: var(--fa-text-secondary); }

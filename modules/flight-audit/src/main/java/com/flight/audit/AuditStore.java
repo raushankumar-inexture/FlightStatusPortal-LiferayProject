@@ -36,6 +36,7 @@ public class AuditStore {
 	private static final String OBJECT_NAME = "C_AuditEvent";
 	private static final int DEFAULT_PAGE_SIZE = 50;
 	private static final int MAX_PAGE_SIZE = 2000;
+	private static final int MAX_LOADED = 5000;
 
 	@Reference
 	private ObjectDefinitionLocalService _objectDefinitionLocalService;
@@ -108,109 +109,131 @@ public class AuditStore {
 	}
 
 	/**
+	 * Reads the newest events (at most max), newest first. The values of an Object live in its own table, so they
+	 * are read page by page and filtered here (the log keeps a limited number of days, so it stays small).
+	 */
+	private List<AuditEvent> loadNewest(int max) throws Exception {
+		List<AuditEvent> out = new ArrayList<>();
+		ObjectDefinition definition = getDefinition();
+
+		if (definition == null) {
+			return out;
+		}
+
+		long definitionId = definition.getObjectDefinitionId();
+		int end = _objectEntryLocalService.getObjectEntriesCount(0, definitionId);
+
+		while ((out.size() < max) && (end > 0)) {
+			int start = Math.max(0, end - 500);
+
+			List<ObjectEntry> page = _objectEntryLocalService.getObjectEntries(0, definitionId, start, end);
+
+			for (int i = page.size() - 1; (i >= 0) && (out.size() < max); i--) {
+				out.add(toAuditEvent(page.get(i)));
+			}
+
+			end = start;
+		}
+
+		return out;
+	}
+
+	/**
 	 * Get the newest audit events.
 	 */
 	public List<AuditEvent> newest(int limit) {
 		try {
-			ObjectDefinition definition = getDefinition();
-			if (definition == null) {
-				return new ArrayList<>();
-			}
-
-			List<ObjectEntry> entries = _objectEntryLocalService.getObjectEntries(
-				0, definition.getObjectDefinitionId(), 0, Math.min(limit, MAX_PAGE_SIZE));
-
-			return entries.stream()
-				.map(this::toAuditEvent)
-				.collect(Collectors.toList());
-		} catch (Exception e) {
+			return loadNewest(Math.min(limit, MAX_PAGE_SIZE));
+		}
+		catch (Exception e) {
 			_log.error("Failed to get newest audit events", e);
+
 			return new ArrayList<>();
 		}
 	}
 
 	/**
-	 * Search audit events with filters and pagination.
+	 * Search audit events with filters, sorting and pagination.
 	 */
 	public AuditSearchResult search(AuditSearchCriteria criteria) {
 		try {
-			ObjectDefinition definition = getDefinition();
-			if (definition == null) {
-				return new AuditSearchResult(new ArrayList<>(), 0);
+			String text = Validator.isNull(criteria.getSearchText()) ? "" : criteria.getSearchText().toLowerCase();
+
+			List<AuditEvent> events = loadNewest(MAX_LOADED).stream().filter(
+				e -> Validator.isNull(criteria.getCategory()) || criteria.getCategory().equals(e.getCategory())
+			).filter(
+				e -> Validator.isNull(criteria.getAction()) || criteria.getAction().equals(e.getAction())
+			).filter(
+				e -> Validator.isNull(criteria.getResult()) || criteria.getResult().equals(e.getResult())
+			).filter(
+				e -> (criteria.getActorUserId() <= 0) || (criteria.getActorUserId() == e.getActorUserId())
+			).filter(
+				e -> Validator.isNull(criteria.getRecordType()) || criteria.getRecordType().equals(e.getRecordType())
+			).filter(
+				e -> Validator.isNull(criteria.getRecordId()) || criteria.getRecordId().equals(e.getRecordId())
+			).filter(
+				e -> (criteria.getStartTime() <= 0) || ((e.getEventTime() != null) && (e.getEventTime().getTime() >= criteria.getStartTime()))
+			).filter(
+				e -> (criteria.getEndTime() <= 0) || ((e.getEventTime() != null) && (e.getEventTime().getTime() <= criteria.getEndTime()))
+			).filter(
+				e -> text.isEmpty() || _has(e.getSummary(), text) || _has(e.getDetails(), text) ||
+					_has(e.getActorName(), text) || _has(e.getActorEmail(), text) || _has(e.getRecordLabel(), text) ||
+					_has(e.getAction(), text)
+			).collect(Collectors.toList());
+
+			String sortBy = Validator.isNull(criteria.getSortBy()) ? "eventTime" : criteria.getSortBy();
+
+			java.util.Comparator<AuditEvent> comparator = "eventTime".equals(sortBy) ?
+				java.util.Comparator.comparingLong(e -> (e.getEventTime() == null) ? 0 : e.getEventTime().getTime()) :
+				java.util.Comparator.comparing(e -> _sortKey(e, sortBy), String.CASE_INSENSITIVE_ORDER);
+
+			if (!"asc".equalsIgnoreCase(criteria.getSortDir())) {
+				comparator = comparator.reversed();
 			}
 
-			// Build dynamic query
-			com.liferay.portal.kernel.dao.orm.DynamicQuery query = _objectEntryLocalService.dynamicQuery();
-			query.addOrder(com.liferay.portal.kernel.dao.orm.OrderFactoryUtil.desc("eventTime"));
+			events.sort(comparator);
 
-			// Apply filters
-			if (Validator.isNotNull(criteria.getCategory())) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("category").eq(criteria.getCategory()));
-			}
-			if (Validator.isNotNull(criteria.getAction())) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("action").eq(criteria.getAction()));
-			}
-			if (Validator.isNotNull(criteria.getResult())) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("result").eq(criteria.getResult()));
-			}
-			if (criteria.getActorUserId() > 0) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("actorUserId").eq(criteria.getActorUserId()));
-			}
-			if (Validator.isNotNull(criteria.getRecordType())) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("recordType").eq(criteria.getRecordType()));
-			}
-			if (Validator.isNotNull(criteria.getRecordId())) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("recordId").eq(criteria.getRecordId()));
-			}
-			if (criteria.getStartTime() > 0) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("eventTime").ge(criteria.getStartTime()));
-			}
-			if (criteria.getEndTime() > 0) {
-				query.add(com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("eventTime").le(criteria.getEndTime()));
-			}
-			if (Validator.isNotNull(criteria.getSearchText())) {
-				String searchTerm = "%" + criteria.getSearchText().toLowerCase() + "%";
-				com.liferay.portal.kernel.dao.orm.Criterion c1 = com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("summary").like(searchTerm);
-				com.liferay.portal.kernel.dao.orm.Criterion c2 = com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("details").like(searchTerm);
-				com.liferay.portal.kernel.dao.orm.Criterion c3 = com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("actorName").like(searchTerm);
-				com.liferay.portal.kernel.dao.orm.Criterion c4 = com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("actorEmail").like(searchTerm);
-				com.liferay.portal.kernel.dao.orm.Criterion c5 = com.liferay.portal.kernel.dao.orm.PropertyFactoryUtil.forName("recordLabel").like(searchTerm);
-				query.add(com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.or(
-					com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.or(
-						com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.or(c1, c2), c3),
-					com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.or(c4, c5)
-				));
-			}
+			int pageSize = (criteria.getPageSize() > 0) ? Math.min(criteria.getPageSize(), MAX_PAGE_SIZE) : DEFAULT_PAGE_SIZE;
+			int from = Math.min(criteria.getPage() * pageSize, events.size());
+			int to = Math.min(from + pageSize, events.size());
 
-			// Get total count
-			long totalCount = _objectEntryLocalService.dynamicQueryCount(query);
-
-			// Apply pagination
-			int pageSize = criteria.getPageSize() > 0 ? Math.min(criteria.getPageSize(), MAX_PAGE_SIZE) : DEFAULT_PAGE_SIZE;
-			int start = criteria.getPage() * pageSize;
-			query.setLimit(start, pageSize);
-
-			// Apply sorting
-			if (Validator.isNotNull(criteria.getSortBy())) {
-				boolean asc = "asc".equalsIgnoreCase(criteria.getSortDir());
-				if (asc) {
-					query.addOrder(com.liferay.portal.kernel.dao.orm.OrderFactoryUtil.asc(criteria.getSortBy()));
-				} else {
-					query.addOrder(com.liferay.portal.kernel.dao.orm.OrderFactoryUtil.desc(criteria.getSortBy()));
-				}
-			}
-
-			List<ObjectEntry> entries = _objectEntryLocalService.dynamicQuery(query);
-
-			List<AuditEvent> events = entries.stream()
-				.map(this::toAuditEvent)
-				.collect(Collectors.toList());
-
-			return new AuditSearchResult(events, totalCount);
-		} catch (Exception e) {
+			return new AuditSearchResult(new ArrayList<>(events.subList(from, to)), events.size());
+		}
+		catch (Exception e) {
 			_log.error("Failed to search audit events", e);
+
 			return new AuditSearchResult(new ArrayList<>(), 0);
 		}
+	}
+
+	private static boolean _has(String value, String lowerText) {
+		return (value != null) && value.toLowerCase().contains(lowerText);
+	}
+
+	private static String _sortKey(AuditEvent e, String field) {
+		String value;
+
+		switch (field) {
+			case "category":
+				value = e.getCategory();
+				break;
+			case "action":
+				value = e.getAction();
+				break;
+			case "result":
+				value = e.getResult();
+				break;
+			case "actorName":
+				value = e.getActorName();
+				break;
+			case "recordLabel":
+				value = e.getRecordLabel();
+				break;
+			default:
+				value = e.getSummary();
+		}
+
+		return (value == null) ? "" : value;
 	}
 
 	/**
@@ -218,42 +241,24 @@ public class AuditStore {
 	 */
 	public Map<String, List<String>> getFilterOptions() {
 		Map<String, List<String>> options = new HashMap<>();
-		try {
-			ObjectDefinition definition = getDefinition();
-			if (definition == null) {
-				return options;
-			}
 
-			// Categories
-			options.put("categories", getDistinctValues(definition, "category"));
-			// Actions
-			options.put("actions", getDistinctValues(definition, "action"));
-			// Results
-			options.put("results", getDistinctValues(definition, "result"));
-			// Record types
-			options.put("recordTypes", getDistinctValues(definition, "recordType"));
-		} catch (Exception e) {
+		try {
+			List<AuditEvent> events = loadNewest(MAX_LOADED);
+
+			options.put("categories", _distinct(events.stream().map(AuditEvent::getCategory)));
+			options.put("actions", _distinct(events.stream().map(AuditEvent::getAction)));
+			options.put("results", _distinct(events.stream().map(AuditEvent::getResult)));
+			options.put("recordTypes", _distinct(events.stream().map(AuditEvent::getRecordType)));
+		}
+		catch (Exception e) {
 			_log.error("Failed to get filter options", e);
 		}
+
 		return options;
 	}
 
-	private List<String> getDistinctValues(ObjectDefinition definition, String field) {
-		try {
-			com.liferay.portal.kernel.dao.orm.DynamicQuery query = _objectEntryLocalService.dynamicQuery();
-			query.setProjection(com.liferay.portal.kernel.dao.orm.ProjectionFactoryUtil.property(field));
-			query.add(com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.isNotNull(field));
-			query.add(com.liferay.portal.kernel.dao.orm.RestrictionsFactoryUtil.ne(field, ""));
-
-			List<Object> results = _objectEntryLocalService.dynamicQuery(query);
-			return results.stream()
-				.map(Object::toString)
-				.distinct()
-				.sorted()
-				.collect(Collectors.toList());
-		} catch (Exception e) {
-			return new ArrayList<>();
-		}
+	private static List<String> _distinct(java.util.stream.Stream<String> values) {
+		return values.filter(v -> (v != null) && !v.isEmpty()).distinct().sorted().collect(Collectors.toList());
 	}
 
 	/**
